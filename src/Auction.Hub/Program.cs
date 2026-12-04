@@ -1,8 +1,11 @@
 using Auction.Hub.Hubs;
+using Auction.Hub.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddSignalR();
+builder.Services.AddHostedService<RabbitMqBidListener>();
+
 builder.Services.AddCors(opt =>
 {
     opt.AddDefaultPolicy(policy =>
