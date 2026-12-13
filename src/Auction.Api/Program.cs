@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Auction.Api.Data;
+using Auction.Api.Services;
 using BidValidator.Grpc;
 using Grpc.Net.Client;
 using Microsoft.EntityFrameworkCore;
@@ -12,6 +13,9 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDbContext<AuctionDbContext>(opt =>
     opt.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
+
+// Đăng ký service tự động đóng phiên hết giờ
+builder.Services.AddHostedService<AuctionClosingService>();
 
 var app = builder.Build();
 
@@ -110,6 +114,31 @@ app.MapPost("/auctions/{id:guid}/bids", async (Guid id, PlaceBidRequest req, Auc
 
     logger.LogInformation("{Bidder} đã đặt giá {Amount} cho phiên {AuctionId} và phát sự kiện BidAccepted", req.BidderName, req.Amount, id);
     return Results.Ok(auction);
+});
+
+// 5. Đóng phiên đấu giá thủ công và chốt người thắng
+app.MapPost("/auctions/{id:guid}/close", async (Guid id, AuctionDbContext db, ILogger<Program> logger) =>
+{
+    var auction = await db.Auctions.FindAsync(id);
+    if (auction is null)
+        return Results.NotFound("Không tìm thấy phiên đấu giá.");
+
+    if (auction.Status == AuctionStatus.Closed)
+        return Results.BadRequest("Phiên đấu giá này đã đóng từ trước.");
+
+    auction.Status = AuctionStatus.Closed;
+    await db.SaveChangesAsync();
+
+    logger.LogInformation("Đã đóng thủ công phiên {AuctionId}. Người thắng: {Winner}", id, auction.HighestBidder ?? "Không có");
+
+    return Results.Ok(new
+    {
+        auction.Id,
+        auction.ProductName,
+        Status = auction.Status.ToString(),
+        Winner = auction.HighestBidder ?? "Không có người đặt giá",
+        FinalPrice = auction.CurrentPrice
+    });
 });
 
 app.Run();
