@@ -17,7 +17,18 @@ builder.Services.AddDbContext<AuctionDbContext>(opt =>
 // Đăng ký service tự động đóng phiên hết giờ
 builder.Services.AddHostedService<AuctionClosingService>();
 
+// Mở CORS để giao diện web (demo.html) gọi được API
+builder.Services.AddCors(opt =>
+{
+    opt.AddDefaultPolicy(policy =>
+        policy.AllowAnyHeader()
+              .AllowAnyMethod()
+              .AllowAnyOrigin());
+});
+
 var app = builder.Build();
+
+app.UseCors();
 
 // Tự động tạo bảng trong PostgreSQL khi khởi chạy
 using (var scope = app.Services.CreateScope())
@@ -116,7 +127,25 @@ app.MapPost("/auctions/{id:guid}/bids", async (Guid id, PlaceBidRequest req, Auc
     return Results.Ok(auction);
 });
 
-// 5. Đóng phiên đấu giá thủ công và chốt người thắng
+// 5. Tra cứu lịch sử trả giá của 1 phiên đấu giá (từ bảng BidRecords của Audit.Worker)
+app.MapGet("/auctions/{id:guid}/bids", async (Guid id, AuctionDbContext db) =>
+{
+    try
+    {
+        var bids = await db.Database
+            .SqlQueryRaw<BidRecord>(
+                """SELECT "Id", "AuctionId", "ProductName", "BidderName", "Amount", "Timestamp" FROM "BidRecords" WHERE "AuctionId" = {0} ORDER BY "Timestamp" DESC""",
+                id)
+            .ToListAsync();
+        return Results.Ok(bids);
+    }
+    catch
+    {
+        return Results.Ok(Array.Empty<BidRecord>());
+    }
+});
+
+// 6. Đóng phiên đấu giá thủ công và chốt người thắng
 app.MapPost("/auctions/{id:guid}/close", async (Guid id, AuctionDbContext db, ILogger<Program> logger) =>
 {
     var auction = await db.Auctions.FindAsync(id);
